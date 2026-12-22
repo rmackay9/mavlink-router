@@ -29,8 +29,8 @@ int reset_uart(int fd)
         = {03, 034, 0177, 025, 04, 0, 0, 0, 021, 023, 032, 0, 022, 017, 027, 026,
            0,  0,   0,    0,   0,  0, 0, 0, 0,   0,   0,   0, 0,   0,   0,   0};
 
-    static_assert(sizeof(default_cc) == sizeof(tc.c_cc),
-                  "Unknown termios struct with different size");
+    /* glibc has 32 control characters, the kernel (and so Android's bionic) 19: the first 19 are the same */
+    static_assert(sizeof(default_cc) >= sizeof(tc.c_cc), "Unknown termios struct with different size");
 
     if (tcgetattr(fd, &tc) < 0) {
         return -1;
@@ -49,7 +49,7 @@ int reset_uart(int fd)
     tc.c_lflag &= ~(ECHONL | NOFLSH | XCASE | TOSTOP | ECHOPRT);
 
     /* special characters to their default values */
-    memcpy(tc.c_cc, default_cc, sizeof(default_cc));
+    memcpy(tc.c_cc, default_cc, sizeof(tc.c_cc));
 
     if (tcsetattr(fd, TCSANOW, &tc) < 0) {
         return -1;

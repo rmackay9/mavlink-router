@@ -89,7 +89,11 @@ static void help(FILE *fp)
         "  -s --sniffer-sysid           Sysid that all messages are sent to.\n"
         "  -y --syslog                  Use syslog output instead of stderr\n"
         "  -h --help                    Print this message\n",
+#ifdef __ANDROID__
+        getprogname());
+#else
         program_invocation_short_name);
+#endif
 }
 
 static uint32_t find_next_udp_port(const std::string &ip, const Configuration &config)

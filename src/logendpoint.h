@@ -19,7 +19,7 @@
 
 #include <common/conf_file.h>
 
-#include <aio.h>
+#include <common/aio_compat.h>
 #include <assert.h>
 #include <dirent.h>
 #include <string>
