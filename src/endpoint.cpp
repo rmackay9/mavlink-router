@@ -81,6 +81,7 @@ const ConfFile::OptionsTable UdpEndpoint::option_table[] = {
     {"address",         true,   ConfFile::parse_stdstring,      OPTIONS_TABLE_STRUCT_FIELD(UdpEndpointConfig, address)},
     {"mode",            true,   UdpEndpoint::parse_udp_mode,    OPTIONS_TABLE_STRUCT_FIELD(UdpEndpointConfig, mode)},
     {"port",            false,  ConfFile::parse_ul,             OPTIONS_TABLE_STRUCT_FIELD(UdpEndpointConfig, port)},
+    {"BindPort",        false,  ConfFile::parse_ul,             OPTIONS_TABLE_STRUCT_FIELD(UdpEndpointConfig, bind_port)},
     {"filter",          false,  ConfFile::parse_uint32_vector,  OPTIONS_TABLE_STRUCT_FIELD(UdpEndpointConfig, allow_msg_id_out)}, // legacy AllowMsgIdOut
     {"AllowMsgIdOut",   false,  ConfFile::parse_uint32_vector,  OPTIONS_TABLE_STRUCT_FIELD(UdpEndpointConfig, allow_msg_id_out)},
     {"BlockMsgIdOut",   false,  ConfFile::parse_uint32_vector,  OPTIONS_TABLE_STRUCT_FIELD(UdpEndpointConfig, block_msg_id_out)},
@@ -1082,6 +1083,7 @@ bool UdpEndpoint::setup(UdpEndpointConfig conf)
         return false;
     }
 
+    _bind_port = conf.bind_port;
     if (!this->open(conf.address.c_str(), conf.port, conf.mode)) {
         log_error("Could not open %s:%ld", conf.address.c_str(), conf.port);
         return false;
@@ -1239,6 +1241,28 @@ bool UdpEndpoint::open(const char *ip, unsigned long port, UdpEndpointConfig::Mo
     }
 
     // common setup
+    if (mode == UdpEndpointConfig::Mode::Client && _bind_port != 0) {
+        /* A fixed local port, for peers that send to a known port rather than answer the sender */
+        int r;
+        if (this->is_ipv6) {
+            struct sockaddr_in6 local = {};
+            local.sin6_family = AF_INET6;
+            local.sin6_addr = in6addr_any;
+            local.sin6_port = htons(_bind_port);
+            r = bind(fd, (struct sockaddr *)&local, sizeof(local));
+        } else {
+            struct sockaddr_in local = {};
+            local.sin_family = AF_INET;
+            local.sin_addr.s_addr = htonl(INADDR_ANY);
+            local.sin_port = htons(_bind_port);
+            r = bind(fd, (struct sockaddr *)&local, sizeof(local));
+        }
+        if (r < 0) {
+            log_error("Error binding UDP client %s to local port %lu (%m)", _name.c_str(), _bind_port);
+            goto fail;
+        }
+    }
+
     if (mode == UdpEndpointConfig::Mode::Client) {
         if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &broadcast_val, sizeof(broadcast_val))) {
             log_error("Error enabling broadcast in socket for %s:%lu (%m)", ip, port);

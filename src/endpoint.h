@@ -62,6 +62,7 @@ struct UdpEndpointConfig {
     std::string name;
     std::string address;
     unsigned long port;
+    unsigned long bind_port{0}; ///< Client mode: the local port to send from and listen on (0: any)
     Mode mode;
     std::vector<uint32_t> allow_msg_id_out;
     std::vector<uint32_t> block_msg_id_out;
@@ -355,6 +356,7 @@ protected:
 
 private:
     bool is_ipv6;
+    unsigned long _bind_port = 0;
     struct sockaddr_in sockaddr;
     struct sockaddr_in6 sockaddr6;
 };
