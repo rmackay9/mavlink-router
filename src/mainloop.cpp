@@ -391,6 +391,18 @@ bool Mainloop::add_endpoints(const Configuration &config)
         this->add_fd(endpoint->fd, endpoint.get(), EPOLLIN);
     }
 
+    for (const auto &conf : config.local_configs) {
+        auto local = std::make_shared<LocalEndpoint>(conf.name);
+
+        if (!local->setup(conf)) {
+            return false;
+        }
+
+        g_endpoints.emplace_back(local);
+        auto endpoint = g_endpoints.back();
+        this->add_fd(endpoint->fd, endpoint.get(), EPOLLIN);
+    }
+
     // Create TCP endpoints
     for (const auto &conf : config.tcp_configs) {
         auto tcp = std::make_shared<TcpEndpoint>(conf.name);

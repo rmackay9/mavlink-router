@@ -99,6 +99,26 @@ const ConfFile::OptionsTable UdpEndpoint::option_table[] = {
     {}
 };
 
+const char *LocalEndpoint::section_pattern = "localendpoint *";
+const ConfFile::OptionsTable LocalEndpoint::option_table[] = {
+    {"SockName",        true,   ConfFile::parse_stdstring,      OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, sock_name)},
+    {"RemoteName",      false,  ConfFile::parse_stdstring,      OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, remote_name)},
+    {"AllowMsgIdOut",   false,  ConfFile::parse_uint32_vector,  OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, allow_msg_id_out)},
+    {"BlockMsgIdOut",   false,  ConfFile::parse_uint32_vector,  OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, block_msg_id_out)},
+    {"AllowSrcCompOut", false,  ConfFile::parse_uint8_vector,   OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, allow_src_comp_out)},
+    {"BlockSrcCompOut", false,  ConfFile::parse_uint8_vector,   OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, block_src_comp_out)},
+    {"AllowSrcSysOut",  false,  ConfFile::parse_uint8_vector,   OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, allow_src_sys_out)},
+    {"BlockSrcSysOut",  false,  ConfFile::parse_uint8_vector,   OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, block_src_sys_out)},
+    {"AllowMsgIdIn",    false,  ConfFile::parse_uint32_vector,  OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, allow_msg_id_in)},
+    {"BlockMsgIdIn",    false,  ConfFile::parse_uint32_vector,  OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, block_msg_id_in)},
+    {"AllowSrcCompIn",  false,  ConfFile::parse_uint8_vector,   OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, allow_src_comp_in)},
+    {"BlockSrcCompIn",  false,  ConfFile::parse_uint8_vector,   OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, block_src_comp_in)},
+    {"AllowSrcSysIn",   false,  ConfFile::parse_uint8_vector,   OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, allow_src_sys_in)},
+    {"BlockSrcSysIn",   false,  ConfFile::parse_uint8_vector,   OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, block_src_sys_in)},
+    {"group",           false,  ConfFile::parse_stdstring,      OPTIONS_TABLE_STRUCT_FIELD(LocalEndpointConfig, group)},
+    {}
+};
+
 const char *TcpEndpoint::section_pattern = "tcpendpoint *";
 const ConfFile::OptionsTable TcpEndpoint::option_table[] = {
     {"address",         true,   ConfFile::parse_stdstring,      OPTIONS_TABLE_STRUCT_FIELD(TcpEndpointConfig, address)},
@@ -1455,6 +1475,167 @@ bool UdpEndpoint::validate_config(const UdpEndpointConfig &config)
 
     if (config.mode != UdpEndpointConfig::Mode::Client
         && config.mode != UdpEndpointConfig::Mode::Server) {
+        return false;
+    }
+
+    return true;
+}
+
+LocalEndpoint::LocalEndpoint(std::string name)
+    : Endpoint{ENDPOINT_TYPE_LOCAL, std::move(name)}
+{
+}
+
+/* An abstract socket address: a NUL byte, then the name, not NUL terminated. */
+static socklen_t abstract_address(const std::string &name, struct sockaddr_un &addr)
+{
+    addr = {};
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path + 1, name.data(), name.size());
+    return offsetof(struct sockaddr_un, sun_path) + 1 + name.size();
+}
+
+bool LocalEndpoint::setup(const LocalEndpointConfig &conf)
+{
+    if (!validate_config(conf)) {
+        return false;
+    }
+
+    fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) {
+        log_error("LocalEndpoint %s: could not create socket (%m)", _name.c_str());
+        return false;
+    }
+
+    struct sockaddr_un addr;
+    socklen_t len = abstract_address(conf.sock_name, addr);
+    if (bind(fd, (struct sockaddr *)&addr, len) < 0) {
+        log_error("LocalEndpoint %s: could not bind to @%s (%m)", _name.c_str(), conf.sock_name.c_str());
+        ::close(fd);
+        fd = -1;
+        return false;
+    }
+
+    if (!conf.remote_name.empty()) {
+        _remote_len = abstract_address(conf.remote_name, _remote);
+        _fixed_remote = true;
+    }
+
+    for (auto msg_id : conf.allow_msg_id_out) {
+        this->filter_add_allowed_out_msg_id(msg_id);
+    }
+    for (auto msg_id : conf.block_msg_id_out) {
+        this->filter_add_blocked_out_msg_id(msg_id);
+    }
+    for (auto src_comp : conf.allow_src_comp_out) {
+        this->filter_add_allowed_out_src_comp(src_comp);
+    }
+    for (auto src_comp : conf.block_src_comp_out) {
+        this->filter_add_blocked_out_src_comp(src_comp);
+    }
+    for (auto src_sys : conf.allow_src_sys_out) {
+        this->filter_add_allowed_out_src_sys(src_sys);
+    }
+    for (auto src_sys : conf.block_src_sys_out) {
+        this->filter_add_blocked_out_src_sys(src_sys);
+    }
+
+    for (auto msg_id : conf.allow_msg_id_in) {
+        this->filter_add_allowed_in_msg_id(msg_id);
+    }
+    for (auto msg_id : conf.block_msg_id_in) {
+        this->filter_add_blocked_in_msg_id(msg_id);
+    }
+    for (auto src_comp : conf.allow_src_comp_in) {
+        this->filter_add_allowed_in_src_comp(src_comp);
+    }
+    for (auto src_comp : conf.block_src_comp_in) {
+        this->filter_add_blocked_in_src_comp(src_comp);
+    }
+    for (auto src_sys : conf.allow_src_sys_in) {
+        this->filter_add_allowed_in_src_sys(src_sys);
+    }
+    for (auto src_sys : conf.block_src_sys_in) {
+        this->filter_add_blocked_in_src_sys(src_sys);
+    }
+
+    this->_group_name = conf.group;
+
+    log_info("Open Local [%d]%s @%s -> %s%s",
+             fd,
+             _name.c_str(),
+             conf.sock_name.c_str(),
+             conf.remote_name.empty() ? "" : "@",
+             conf.remote_name.empty() ? "last sender" : conf.remote_name.c_str());
+    return true;
+}
+
+ssize_t LocalEndpoint::_read_msg(uint8_t *buf, size_t len)
+{
+    struct sockaddr_un from = {};
+    socklen_t from_len = sizeof(from);
+
+    ssize_t r = ::recvfrom(fd, buf, len, 0, (struct sockaddr *)&from, &from_len);
+    if (r == -1 && errno == EAGAIN) {
+        return 0;
+    }
+    if (r == -1) {
+        return -errno;
+    }
+
+    /* Without a configured peer, answer whoever spoke last (if it has an address to answer to). */
+    if (!_fixed_remote && from_len > offsetof(struct sockaddr_un, sun_path)) {
+        _remote = from;
+        _remote_len = from_len;
+    }
+
+    return r;
+}
+
+int LocalEndpoint::write_msg(const struct buffer *pbuf)
+{
+    if (fd < 0) {
+        log_error("Local %s: Trying to write invalid fd", _name.c_str());
+        return -EINVAL;
+    }
+
+    if (_remote_len == 0) {
+        log_trace("Local %s: No one to write to", _name.c_str());
+        return 0;
+    }
+
+    ssize_t r = ::sendto(fd, pbuf->data, pbuf->len, 0, (struct sockaddr *)&_remote, _remote_len);
+    if (r == -1) {
+        /* The peer isn't there (yet): not an error worth logging each time. */
+        if (errno != EAGAIN && errno != ECONNREFUSED && errno != ENOENT) {
+            log_error("Local %s: Error sending datagram (%m)", _name.c_str());
+        }
+        return -errno;
+    }
+
+    _stat.write.total++;
+    _stat.write.bytes += pbuf->len;
+
+    if (r != (ssize_t)pbuf->len) {
+        _incomplete_msgs++;
+        log_debug("Local %s: Discarding packet, incomplete write %zd but len=%u", _name.c_str(), r, pbuf->len);
+    }
+
+    log_trace("Local [%d]%s: Wrote %zd bytes", fd, _name.c_str(), r);
+
+    return r;
+}
+
+bool LocalEndpoint::validate_config(const LocalEndpointConfig &config)
+{
+    const size_t max = sizeof(((struct sockaddr_un *)nullptr)->sun_path) - 1;
+
+    if (config.sock_name.empty() || config.sock_name.size() > max) {
+        log_error("LocalEndpoint %s: SockName must be 1 to %zu characters", config.name.c_str(), max);
+        return false;
+    }
+    if (config.remote_name.size() > max) {
+        log_error("LocalEndpoint %s: RemoteName must be at most %zu characters", config.name.c_str(), max);
         return false;
     }
 

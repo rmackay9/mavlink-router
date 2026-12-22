@@ -25,6 +25,8 @@
 #include <utility>
 #include <vector>
 
+#include <sys/un.h>
+
 #include "comm.h"
 #include "pollable.h"
 #include "timeout.h"
@@ -35,6 +37,7 @@
 #define ENDPOINT_TYPE_UDP  "UDP"
 #define ENDPOINT_TYPE_TCP  "TCP"
 #define ENDPOINT_TYPE_LOG  "Log"
+#define ENDPOINT_TYPE_LOCAL "Local"
 
 struct UartEndpointConfig {
     std::string name;
@@ -64,6 +67,30 @@ struct UdpEndpointConfig {
     unsigned long port;
     unsigned long bind_port{0}; ///< Client mode: the local port to send from and listen on (0: any)
     Mode mode;
+    std::vector<uint32_t> allow_msg_id_out;
+    std::vector<uint32_t> block_msg_id_out;
+    std::vector<uint8_t> allow_src_comp_out;
+    std::vector<uint8_t> block_src_comp_out;
+    std::vector<uint8_t> allow_src_sys_out;
+    std::vector<uint8_t> block_src_sys_out;
+    std::vector<uint32_t> allow_msg_id_in;
+    std::vector<uint32_t> block_msg_id_in;
+    std::vector<uint8_t> allow_src_comp_in;
+    std::vector<uint8_t> block_src_comp_in;
+    std::vector<uint8_t> allow_src_sys_in;
+    std::vector<uint8_t> block_src_sys_in;
+    std::string group;
+};
+
+/*
+ * A Unix datagram socket in the abstract namespace (Linux): for programs on the same machine that speak MAVLink in
+ * datagrams but not over UDP. The router binds SockName and sends to RemoteName, or, without RemoteName, to whoever
+ * last sent to it.
+ */
+struct LocalEndpointConfig {
+    std::string name;
+    std::string sock_name;
+    std::string remote_name;
     std::vector<uint32_t> allow_msg_id_out;
     std::vector<uint32_t> block_msg_id_out;
     std::vector<uint8_t> allow_src_comp_out;
@@ -359,6 +386,29 @@ private:
     unsigned long _bind_port = 0;
     struct sockaddr_in sockaddr;
     struct sockaddr_in6 sockaddr6;
+};
+
+class LocalEndpoint : public Endpoint {
+public:
+    LocalEndpoint(std::string name);
+    ~LocalEndpoint() override = default;
+
+    int write_msg(const struct buffer *pbuf) override;
+    int flush_pending_msgs() override { return -ENOSYS; }
+
+    bool setup(const LocalEndpointConfig &config); ///< open socket and apply config
+
+    static const ConfFile::OptionsTable option_table[];
+    static const char *section_pattern;
+    static bool validate_config(const LocalEndpointConfig &config);
+
+protected:
+    ssize_t _read_msg(uint8_t *buf, size_t len) override;
+
+private:
+    struct sockaddr_un _remote = {};
+    socklen_t _remote_len = 0;
+    bool _fixed_remote = false;
 };
 
 class TcpEndpoint : public Endpoint {

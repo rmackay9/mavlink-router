@@ -503,6 +503,22 @@ static int parse_confs(ConfFile &conffile, Configuration &config)
     }
 
     iter = {};
+    offset = strlen(LocalEndpoint::section_pattern) - 1;
+    while (conffile.get_sections(LocalEndpoint::section_pattern, &iter) == 0) {
+        LocalEndpointConfig opt_local{};
+        opt_local.name = std::string(iter.name + offset, iter.name_len - offset);
+        ret = conffile.extract_options(&iter, LocalEndpoint::option_table, &opt_local);
+        if (ret != 0) {
+            return ret;
+        }
+
+        if (!LocalEndpoint::validate_config(opt_local)) {
+            return -EINVAL; // error message was already logged by validate_config()
+        }
+        config.local_configs.push_back(opt_local);
+    }
+
+    iter = {};
     offset = strlen(TcpEndpoint::section_pattern) - 1;
     while (conffile.get_sections(TcpEndpoint::section_pattern, &iter) == 0) {
         TcpEndpointConfig opt_tcp{};
