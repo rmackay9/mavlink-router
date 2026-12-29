@@ -684,8 +684,20 @@ bool Endpoint::_check_crc(const mavlink_msg_entry_t *msg_entry) const
 
     crc_msg = payload[payload_len] | (payload[payload_len + 1] << 8);
     crc_calc = crc_calculate(&rx_buf.data[1], header_len + payload_len - 1);
+    const uint16_t crc_plain = crc_calc;
     crc_accumulate(msg_entry->crc_extra, &crc_calc);
-    return crc_calc == crc_msg;
+    if (crc_calc == crc_msg) {
+        return true;
+    }
+
+    // Herelink's own programs (the QGroundControl in the ground unit's /oem, and BigFish's camera control) only know
+    // VIDEO_STREAM_INFORMATION in its layout from before 2019: 246 bytes, another CRC extra. Forward that as well.
+    if (mavlink2 && msg_entry->msgid == MAVLINK_MSG_ID_VIDEO_STREAM_INFORMATION && payload_len <= 246) {
+        crc_calc = crc_plain;
+        crc_accumulate(58, &crc_calc);
+        return crc_calc == crc_msg;
+    }
+    return false;
 }
 
 void Endpoint::print_statistics()
